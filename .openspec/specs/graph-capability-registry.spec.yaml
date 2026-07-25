@@ -1,0 +1,79 @@
+# Feature Spec — created by scripts/openspec scaffold
+# Fill in all sections before moving status to 'review'.
+# Acceptance criteria are your definition of done — be specific.
+
+title: "graph capability registry"
+slug: "graph-capability-registry"
+type: feature
+status: review
+
+author: "Claude"
+created_at: "2026-07-25"
+updated_at: "2026-07-25"
+
+roles:
+  implementer: "@arananet"
+  reviewer: "@arananet"
+  qa: "@arananet"
+  product_owner: "@arananet"
+
+description: |
+  The registry is the single source of truth the router reasons over: a typed,
+  directed capability graph whose nodes are domains, capabilities and providers,
+  and whose edges express "belongs to", "served by" and "depends on". Providers
+  are either local skills (in-process Python callables) or external A2A agents
+  reached over HTTP with an OAuth 2.0 bearer token.
+
+  Routing quality is bounded by registry quality, so the graph is data — loaded
+  and validated at startup — not code. A seed dataset models a fictional
+  11-person B2B SaaS startup (Lumen Labs) across five domains, giving the router
+  a realistic mix of internal skills and third-party agents to route between.
+  Validation is strict and fail-fast: a malformed graph must never reach the
+  router, because a silently dropped edge becomes a silently unroutable intent.
+
+acceptance_criteria:
+  - "Given a registry document with domains, capabilities and providers, when it is loaded, then a CapabilityGraph is returned exposing O(1) lookup of any node by id and of a capability's providers."
+  - "Given a capability that references a provider id that does not exist, when the registry is loaded, then loading fails with a RegistryError naming the offending capability and the missing provider id."
+  - "Given a `depends_on` edge between two capabilities that forms a cycle, when the registry is loaded, then loading fails with a RegistryError listing the nodes in the cycle."
+  - "Given a provider of kind `a2a`, when the registry is loaded, then it must declare a non-empty `endpoint`, `token_audience` and `required_scopes`; a provider of kind `skill` must declare none of them."
+  - "Given a loaded graph, when `dependency_order(capability_id)` is called, then it returns the transitive `depends_on` closure in topological order with the requested capability last."
+  - "Given the shipped Lumen Labs seed, when it is loaded, then it validates clean and contains at least 5 domains, at least 12 capabilities, and at least one provider of each kind."
+  - "Given a loaded graph, when `lexicon()` is called, then it returns every trigger phrase and alias in the graph mapped to its capability id, for the router's deterministic matcher to index."
+
+test_plan:
+  - "Unit test: `test_registry_loads_seed` — the shipped seed loads without error and satisfies the minimum domain/capability/provider counts."
+  - "Unit test: `test_dangling_provider_reference_rejected` — a capability pointing at an unknown provider id raises RegistryError mentioning both ids."
+  - "Unit test: `test_dependency_cycle_rejected` — a `depends_on` cycle raises RegistryError naming the cycle members."
+  - "Unit test: `test_a2a_provider_requires_oauth_fields` — an `a2a` provider missing `token_audience` or `required_scopes` is rejected; a `skill` provider declaring an endpoint is rejected."
+  - "Unit test: `test_dependency_order_is_topological` — for a capability with a two-level dependency chain, the returned order places every dependency before its dependant and the requested capability last."
+  - "Unit test: `test_lexicon_covers_every_capability` — every capability in the seed contributes at least one lexicon entry and no phrase maps to two capabilities."
+
+qa_notes: |
+  Verify by hand that the seed data reads like a real startup: capability names
+  and trigger phrases should be things a Lumen Labs employee would actually type,
+  not synthetic filler. Ambiguous phrasing between capabilities is intentional —
+  it is what the router's confidence gate is tested against — but the same exact
+  phrase must never be registered on two capabilities.
+
+out_of_scope:
+  - "Persisting the registry to a database — the seed is an in-repo Python module."
+  - "Runtime mutation of the graph (hot-reload, admin API). The graph is immutable once loaded."
+  - "Discovery of A2A agents via `/.well-known/agent.json`. Provider metadata is declared statically."
+  - "Per-tenant registry overlays."
+
+implementation_skill: null
+
+eval_plan:
+  scenarios: []
+  metrics: []
+
+technical_notes: |
+  Pydantic v2 models for node types with a discriminated union on `kind`.
+  No networkx dependency — adjacency is a plain dict, and the only graph
+  algorithms needed are a DFS cycle check and a topological sort, both of which
+  are a few dozen lines. Keeping the dependency surface small matters here
+  because the registry is imported by every other module.
+
+linked_issues: []
+
+linked_prs: []

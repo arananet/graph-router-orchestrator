@@ -1,0 +1,96 @@
+# Feature Spec — created by scripts/openspec scaffold
+# Fill in all sections before moving status to 'review'.
+# Acceptance criteria are your definition of done — be specific.
+
+title: "a2a oauth transport"
+slug: "a2a-oauth-transport"
+type: feature
+status: review
+
+author: "Claude"
+created_at: "2026-07-25"
+updated_at: "2026-07-25"
+
+roles:
+  implementer: "@arananet"
+  reviewer: "@arananet"
+  qa: "@arananet"
+  product_owner: "@arananet"
+
+description: |
+  Every call the orchestrator makes to an external A2A agent crosses a trust
+  boundary, so it carries an OAuth 2.0 bearer token scoped to that specific
+  agent. The transport layer mints, caches and attaches those tokens, and
+  refuses to dispatch when it cannot obtain one with the scopes the provider
+  declares.
+
+  Two grants are supported. `client_credentials` (RFC 6749) is the baseline:
+  the orchestrator authenticates as itself, audience-restricted per provider.
+  On top of that, token exchange (RFC 8693) propagates the end user's identity
+  downstream, so a remote agent sees *which employee* the work is for and can
+  apply its own authorisation rather than trusting a blanket service account.
+  When a request carries a subject token, exchange is used; when it does not,
+  the call falls back to client credentials and the resulting envelope records
+  which grant was used, because "who authorised this" must be answerable after
+  the fact.
+
+  Tokens are cached per (provider, subject, scope-set) and reused until they
+  approach expiry. Nothing about a token is ever logged: traces record the
+  audience, granted scopes and expiry, never the token value.
+
+acceptance_criteria:
+  - "Given an `a2a` provider and no subject token, when a token is requested, then a `client_credentials` grant is issued against the provider's `token_audience` requesting exactly its `required_scopes`."
+  - "Given an `a2a` provider and a request carrying a subject token, when a token is requested, then an RFC 8693 `token-exchange` grant is issued with that subject token and the resulting token's `act`/subject claim identifies the end user."
+  - "Given a token already cached for the same (provider, subject, scopes) and more than the refresh skew remaining, when a token is requested again, then the cached token is returned and no request reaches the authorization server."
+  - "Given a cached token within the refresh skew of expiry, when a token is requested, then a fresh token is minted and replaces the cached entry."
+  - "Given an authorization server that grants fewer scopes than the provider requires, when the call is attempted, then it fails with a ScopeError naming the missing scopes and no HTTP request is made to the agent."
+  - "Given a token request that fails with a 5xx or transport error, when it is retried, then it is retried with bounded exponential backoff up to the configured attempt limit and then raises AuthError; a 400-class `invalid_client` is not retried."
+  - "Given a successful token, when an A2A task is dispatched, then the request carries `Authorization: Bearer <token>`, a JSON-RPC 2.0 `message/send` body and a correlation id that also appears in the returned envelope."
+  - "Given an agent that replies 401, when the response is processed, then the cached token is invalidated, the call is retried exactly once with a freshly minted token, and a second 401 raises AuthError."
+  - "Given any dispatch, when its trace is inspected, then the token value appears nowhere in the trace, the exception messages or the log records — only audience, granted scopes, grant type and expiry."
+  - "Given a `skill` provider, when it is invoked, then no token is minted and the call executes in-process."
+
+test_plan:
+  - "Unit test: `test_client_credentials_grant_shape` — with no subject token, the form posted to the mock authorization server has `grant_type=client_credentials`, the provider audience, and the provider's scopes."
+  - "Unit test: `test_token_exchange_grant_shape` — with a subject token, the posted form has `grant_type=urn:ietf:params:oauth:grant-type:token-exchange`, the subject token and its type, and the issued token carries the end-user subject."
+  - "Unit test: `test_token_cache_hit_avoids_network` — two consecutive requests produce exactly one call to the mock authorization server; a third for a *different* subject produces a second call."
+  - "Unit test: `test_token_refreshed_within_skew` — a token minted with a TTL inside the refresh skew is not reused."
+  - "Unit test: `test_insufficient_scope_blocks_dispatch` — an authorization server issuing a subset of scopes raises ScopeError and the mock agent records zero inbound requests."
+  - "Unit test: `test_token_endpoint_retry_policy` — a mock endpoint failing twice with 503 then succeeding yields a token in three attempts; one failing with `invalid_client` raises immediately after a single attempt."
+  - "Unit test: `test_dispatch_sends_bearer_and_jsonrpc` — the mock agent asserts the Authorization header, JSON-RPC 2.0 envelope and correlation id round-trip."
+  - "Unit test: `test_401_triggers_single_reauth` — a mock agent replying 401 once then 200 succeeds with two token mints; replying 401 twice raises AuthError."
+  - "Unit test: `test_token_never_appears_in_trace_or_logs` — dispatch under `caplog`, asserting the token string is absent from the serialised envelope, trace and captured log output."
+  - "Integration test: `test_end_to_end_authorized_a2a_call` — mock IdP plus mock A2A agent: an orchestrator dispatch to an `a2a` provider completes, and the agent's recorded request shows the exchanged token's end-user subject."
+
+qa_notes: |
+  The mock authorization server and mock A2A agents are in-process
+  `httpx.MockTransport` handlers — no sockets, no fixtures that bind ports, so
+  the suite is hermetic and safe to run in CI. Tokens in tests are
+  unsigned JSON payloads: this layer's job is to obtain, scope-check, cache and
+  attach tokens, not to verify signatures. That verification belongs to the
+  resource server and should be called out as such in review.
+
+out_of_scope:
+  - "JWT signature verification and JWKS rotation on the orchestrator side — the orchestrator is the client, not the resource server."
+  - "Authorization code + PKCE / browser-based user login. Subject tokens are assumed already obtained by the calling front door."
+  - "mTLS or DPoP sender-constrained tokens."
+  - "A dynamic client registration or consent UI."
+  - "Storing client secrets — they are read from environment/config; secret management is the deployer's responsibility."
+
+implementation_skill: null
+
+eval_plan:
+  scenarios: []
+  metrics: []
+
+technical_notes: |
+  httpx for transport so the same client code works against the in-process mock
+  and a real deployment. The A2A wire format is JSON-RPC 2.0 `message/send`
+  with a task envelope, which is what the A2A protocol specifies; the mock
+  agents implement enough of it to exercise the client honestly. Provider
+  credentials resolve through an indirection (env var name in the registry,
+  value from the environment) so no secret is ever written into the graph data.
+
+linked_issues: []
+
+linked_prs: []

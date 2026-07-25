@@ -1,0 +1,114 @@
+# Feature Spec — created by scripts/openspec scaffold
+# Fill in all sections before moving status to 'review'.
+# Acceptance criteria are your definition of done — be specific.
+
+title: "graph orchestrator shapes"
+slug: "graph-orchestrator-shapes"
+type: feature
+status: review
+
+author: "Claude"
+created_at: "2026-07-25"
+updated_at: "2026-07-25"
+
+roles:
+  implementer: "@arananet"
+  reviewer: "@arananet"
+  qa: "@arananet"
+  product_owner: "@arananet"
+
+description: |
+  The orchestrator executes a resolved capability as a LangGraph state graph.
+  Each capability declares an execution shape, and the shape — not ad-hoc code —
+  determines what runs in parallel, what waits, where the work branches and
+  where it may loop:
+
+    * chain   — strictly sequential steps that genuinely consume each other's output
+    * diamond — fan out independent providers concurrently, verify, then merge
+    * router  — a decision node picks one downstream branch from the result so far
+    * cycle   — a bounded discovery loop that repeats until a stop condition or a hard cap
+
+  The point of making shape explicit is that latency and cost become properties
+  of the graph you can inspect, rather than emergent behaviour of a loop. A
+  diamond with four independent providers must take about as long as its slowest
+  branch, not the sum of all four — and that is asserted, not assumed.
+
+  Every shape shares one execution contract: bounded concurrency, per-step
+  timeouts, partial-failure semantics that degrade rather than abort, and a step
+  ledger recording each provider call with its shape, duration, grant type and
+  outcome. The cycle shape additionally enforces a hard iteration cap and a cost
+  budget, so unbounded discovery cannot burn an unbounded budget.
+
+acceptance_criteria:
+  - "Given a capability with shape `chain`, when it is executed, then its steps run in declared order and each step receives the previous step's output."
+  - "Given a capability with shape `diamond` and N independent providers, when it is executed, then all N run concurrently and total wall-clock is closer to the slowest branch than to the sum of the branches."
+  - "Given a `diamond` where one branch fails, when it is executed, then the remaining branches still complete, the merge receives the successful results, and the run is marked `partial` with the failed provider named."
+  - "Given a `diamond` where every branch fails, when it is executed, then the run is marked `failed` and the merge node is not executed."
+  - "Given a capability with shape `router`, when the decision node evaluates the accumulated state, then exactly one downstream branch executes and the ledger records which predicate fired."
+  - "Given a capability with shape `cycle`, when each iteration keeps yielding new findings, then it stops at `max_iterations` and the run is marked `capped` rather than looping further."
+  - "Given a capability with shape `cycle` whose iteration yields no new findings, when the stop condition is evaluated, then the loop exits early and the run is marked `converged`."
+  - "Given a `cycle` whose accumulated cost exceeds the configured budget, when the next iteration is considered, then the loop halts with `budget_exhausted` before making another provider call."
+  - "Given a concurrency limit of K and a diamond with more than K branches, when it is executed, then at most K provider calls are in flight at any moment."
+  - "Given a provider call exceeding the per-step timeout, when it is executed, then that step is cancelled and recorded as `timeout` without stalling sibling branches."
+  - "Given a capability whose `depends_on` closure is non-empty, when it is executed, then its dependencies execute before it, in the registry's topological order."
+  - "Given any completed run, when its ledger is inspected, then every provider call appears exactly once with shape, provider id, duration, outcome and — for `a2a` providers — the OAuth grant type used."
+  - "Given a routing outcome of `clarify`, when the orchestrator receives it, then no provider is invoked and the clarification is returned to the caller unchanged."
+
+test_plan:
+  - "Unit test: `test_chain_executes_in_order_passing_state` — instrumented providers record invocation order and the received input; assertion is strict ordering and correct hand-off."
+  - "Unit test: `test_diamond_runs_branches_concurrently` — four providers each sleeping 100ms complete in well under the 400ms serial cost, asserted against a measured bound."
+  - "Unit test: `test_diamond_partial_failure_degrades` — one failing branch of four yields status `partial`, three results at the merge, and the failed provider named in the ledger."
+  - "Unit test: `test_diamond_total_failure_skips_merge` — all branches failing yields status `failed` and the merge provider records zero invocations."
+  - "Unit test: `test_router_takes_exactly_one_branch` — a state satisfying branch A's predicate invokes A only; the ledger names the predicate that fired."
+  - "Unit test: `test_cycle_hard_caps_iterations` — a provider that always reports new findings stops at max_iterations with status `capped`."
+  - "Unit test: `test_cycle_converges_early` — a provider reporting no new findings on iteration two exits with status `converged` and two iterations recorded."
+  - "Unit test: `test_cycle_halts_on_budget_exhaustion` — a low budget halts with `budget_exhausted` and the provider call count is lower than max_iterations."
+  - "Unit test: `test_concurrency_limit_respected` — an instrumented provider tracking peak in-flight count never exceeds K for a diamond of 2K branches."
+  - "Unit test: `test_step_timeout_isolated_to_branch` — one slow branch times out while its siblings return successfully."
+  - "Unit test: `test_dependencies_execute_first` — a capability with a two-level dependency chain records dependency providers before its own in the ledger."
+  - "Unit test: `test_ledger_records_grant_type_for_a2a` — a run touching both a skill and an a2a provider shows a grant type on the a2a entry and none on the skill entry."
+  - "Unit test: `test_clarify_short_circuits_orchestration` — a clarify routing outcome results in zero provider invocations."
+  - "Integration test: `test_end_to_end_run_all_shapes` — one request per shape against the Lumen Labs seed with mock IdP and mock agents, asserting terminal status and a well-formed ledger for each."
+  - "Integration test: `test_deep_agent_capability_runs_under_diamond` — the deepagents-backed research capability executes as a diamond branch with a stub model and lands in the ledger like any other provider."
+
+qa_notes: |
+  The concurrency and timing assertions use generous bounds — they must prove
+  parallelism without becoming flaky on a loaded CI runner. If one starts
+  flaking, widen the bound; do not delete the assertion, because it is the only
+  thing standing between a diamond and an accidental chain.
+
+  Worth reviewing by hand: the cycle's stop condition. A loop whose only exit is
+  the hard cap is a bug even when the test passes, because the cap is the
+  backstop, not the design.
+
+out_of_scope:
+  - "Durable execution, checkpointing to a database, or resuming an interrupted run. Runs are in-memory and single-process."
+  - "Human-in-the-loop interrupts and approval gates."
+  - "Distributed execution across worker nodes — concurrency is asyncio within one process."
+  - "Streaming partial results to the caller."
+  - "Automatic shape selection. Shape is declared per capability in the registry; the orchestrator does not infer it."
+
+implementation_skill: null
+
+eval_plan:
+  scenarios: []
+  metrics:
+    - task_success
+    - tool_accuracy
+    - latency_ms
+
+technical_notes: |
+  LangGraph `StateGraph` per shape, built from the registry rather than
+  hand-written per capability, so adding a capability is a data change. Diamond
+  fan-out uses LangGraph's parallel edges into a reducer-merged state key;
+  cycle uses a conditional edge back to the loop head with the iteration counter
+  in state. Concurrency ceiling is an asyncio.Semaphore shared across the run.
+
+  The scalability question this design answers — where these shapes stop scaling
+  and what replaces them — is documented in docs/adr/0001-graph-shapes-and-scalability.md,
+  with reproducible measurements in benchmarks/routing_scale.py. Both must be
+  kept in sync with any change to the execution contract.
+
+linked_issues: []
+
+linked_prs: []
