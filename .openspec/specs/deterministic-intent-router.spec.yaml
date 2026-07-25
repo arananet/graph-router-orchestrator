@@ -1,0 +1,92 @@
+# Feature Spec — created by scripts/openspec scaffold
+# Fill in all sections before moving status to 'review'.
+# Acceptance criteria are your definition of done — be specific.
+
+title: "deterministic intent router"
+slug: "deterministic-intent-router"
+type: feature
+status: review
+
+author: "Claude"
+created_at: "2026-07-25"
+updated_at: "2026-07-25"
+
+roles:
+  implementer: "@arananet"
+  reviewer: "@arananet"
+  qa: "@arananet"
+  product_owner: "@arananet"
+
+description: |
+  Intent detection decides which capability — and therefore which agent or skill —
+  a request is routed to. It must be bullet-proof in a specific, testable sense:
+  the same request always produces the same route, every decision carries an
+  audit trail of the scores that produced it, and the router refuses rather than
+  guesses when the evidence is weak.
+
+  The detector runs deterministic layers first: exact trigger-phrase match,
+  then IDF-weighted lexical scoring over the registry lexicon, then graph-context
+  boosting from domain and entity mentions. It resolves only when the top
+  candidate clears an absolute score floor AND beats the runner-up by a margin.
+  When the deterministic layers cannot resolve — no candidate, or two candidates
+  too close to separate — an LLM tie-breaker is consulted, but only ever to
+  choose among the shortlist the graph already produced. It cannot invent a
+  capability, and if it is unavailable or returns anything off-list the router
+  falls through to a structured clarification request. Ambiguity is an outcome,
+  not an error.
+
+acceptance_criteria:
+  - "Given a request containing a registered trigger phrase, when it is routed, then the matching capability resolves via the `exact` strategy with confidence 1.0 and no LLM call is made."
+  - "Given the same request text routed twice against the same registry, when the results are compared, then the resolved capability, confidence and strategy are identical."
+  - "Given any routing decision, when it is returned, then it carries a trace listing every scored candidate with its score and the signals that contributed, plus the strategy that decided it."
+  - "Given a request whose top candidate scores below the confidence floor, when it is routed and no LLM is configured, then the outcome is `clarify` with the top candidates offered as options and no capability is dispatched."
+  - "Given a request whose top two candidates are within the ambiguity margin, when it is routed with an LLM configured, then the LLM is called with exactly those shortlisted candidates and the outcome records strategy `llm_fallback`."
+  - "Given an LLM tie-breaker that returns a capability id not present in the shortlist, when the router processes it, then the response is discarded and the outcome is `clarify`."
+  - "Given an LLM tie-breaker that raises or times out, when the router processes it, then the outcome is `clarify` and the error is recorded in the trace rather than propagated to the caller."
+  - "Given a request matching no lexicon entry at all, when it is routed, then the outcome is `clarify` and the trace records zero candidates — the router never falls back to a default capability."
+  - "Given a request mentioning a domain term (e.g. 'billing'), when candidates are scored, then candidates inside that domain receive a bounded boost that cannot by itself lift a candidate over the confidence floor."
+
+test_plan:
+  - "Unit test: `test_exact_trigger_phrase_resolves_without_llm` — a registered phrase resolves with strategy `exact`, confidence 1.0, and a fake LLM that raises if called is never invoked."
+  - "Unit test: `test_routing_is_deterministic` — routing the same text 20 times yields identical capability, confidence and strategy."
+  - "Unit test: `test_trace_records_all_candidates` — the returned trace contains one entry per scored candidate with non-null score and signal list."
+  - "Unit test: `test_low_confidence_yields_clarify` — a vague request with no LLM configured returns outcome `clarify` with candidate options and dispatches nothing."
+  - "Unit test: `test_ambiguous_pair_invokes_llm_with_shortlist_only` — a fake LLM records the candidate ids it was offered; the assertion is that the set equals the shortlist and excludes all other capabilities."
+  - "Unit test: `test_llm_offlist_answer_rejected` — a fake LLM returning an unregistered capability id produces outcome `clarify`."
+  - "Unit test: `test_llm_exception_falls_back_to_clarify` — a fake LLM raising RuntimeError produces `clarify` and the trace contains the error string."
+  - "Unit test: `test_unknown_request_never_defaults` — gibberish input returns `clarify` with zero candidates."
+  - "Unit test: `test_domain_boost_is_bounded` — a domain mention alone, with no capability signal, does not lift any candidate above the confidence floor."
+  - "Integration test: `test_router_corpus` — a labelled corpus of at least 30 realistic Lumen Labs requests routes to the expected capability, with the resolve rate and the false-route count asserted (false routes must be zero)."
+
+qa_notes: |
+  The corpus test is the real guard. When adding a capability to the registry,
+  add corpus rows for it in the same PR — a capability with no corpus coverage
+  is an untested route. Deliberately keep a handful of genuinely ambiguous rows
+  labelled `clarify`: asserting that the router *declines* is as important as
+  asserting that it resolves.
+
+out_of_scope:
+  - "Multi-intent decomposition (one request fanning out to several unrelated capabilities). One request resolves to one capability; the orchestrator handles fan-out below it."
+  - "Learned/embedding-based ranking. Scoring is lexical and graph-derived so it stays reproducible and offline-testable."
+  - "Conversational memory or multi-turn slot filling. Clarification is returned to the caller, not resolved in-loop."
+  - "Localisation — the seed lexicon is English only."
+
+implementation_skill: null
+
+eval_plan:
+  scenarios: []
+  metrics:
+    - task_success
+    - tool_accuracy
+    - refusal_accuracy
+
+technical_notes: |
+  The LLM tie-breaker uses LangChain's structured output against a Pydantic
+  schema constrained to the shortlisted ids. It is injected as a protocol, so
+  the entire test suite runs offline with fakes; a real Claude model is wired in
+  only when ANTHROPIC_API_KEY is present. Confidence floor and ambiguity margin
+  are constructor parameters, not module constants — the corpus test tunes them.
+
+linked_issues: []
+
+linked_prs: []
