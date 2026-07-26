@@ -19,6 +19,33 @@ Guidelines:
 ## [Unreleased]
 
 ### Added
+- **Graph router and orchestrator** — deterministic capability routing with an
+  LLM tie-breaker used only when the graph cannot separate the field
+  (spec: `deterministic-intent-router`, `graph-capability-registry`)
+- **Four execution shapes** built as LangGraph state graphs from registry data —
+  `chain`, `diamond`, `router`, `cycle` — with bounded concurrency, per-step
+  timeouts, partial-failure degradation and a per-run audit ledger
+  (spec: `graph-orchestrator-shapes`)
+- **OAuth 2.0 transport** for outbound A2A calls: `client_credentials` (RFC 6749)
+  and token exchange (RFC 8693) for on-behalf-of, cached per
+  `(provider, subject, scopes)` (spec: `a2a-oauth-transport`)
+- **A2A agent card discovery** at `/.well-known/agent.json` with fallback to
+  `/.well-known/agent-card.json`; returns a reviewable proposal and never
+  writes to the registry. Publishes the orchestrator's own card too
+  (spec: `a2a-agent-card-discovery`)
+- **YAML/JSON registry file format** — lossless, byte-stable, defaults omitted
+  (spec: `registry-file-format`)
+- **Routing lint** — seven checks for graphs that are structurally valid but
+  route badly; `--lint` exits non-zero on errors so CI can gate on it
+  (spec: `capability-graph-lint`)
+- **Configuration wizard** — interactive graph authoring that validates and
+  lints every mutation, importing external agents via discovery
+  (spec: `graph-configuration-wizard`)
+- Lumen Labs seed graph: 5 domains, 17 capabilities, 11 local skills and 7
+  external vendor agents, one backed by a `deepagents` agent
+- `benchmarks/routing_scale.py` and
+  [`docs/adr/0001`](docs/adr/0001-graph-shapes-and-scalability.md) — measured
+  scalability analysis of where flat lexical routing stops working
 - Roles section in spec templates (`implementer`, `reviewer`, `qa`, `product_owner`) for per-spec responsibility assignment
 - `roles.default_*` block in `.openspec/config.yaml` and `.openspec/defaults.yaml` for repo-wide default role assignments
 - `scripts/openspec scaffold` now reads `roles.default_*` from config and pre-fills new specs
@@ -49,10 +76,16 @@ Guidelines:
 -
 
 ### Fixed
--
+- `spec-check` workflow invoked `pytest` without installing Python or the
+  project's dependencies — harmless on an empty template, broken as soon as the
+  repository contained code
 
 ### Security
--
+- Discovered agent cards are treated as untrusted input: a card declaring an
+  endpoint on a different host than served it is flagged, scopes outside the
+  operator's approved set are dropped, and oversized bodies are refused
+- OAuth token values are redacted from reprs, run results, traces and logs, and
+  the token cache keys on a hash of the subject token rather than the token
 
 ---
 
