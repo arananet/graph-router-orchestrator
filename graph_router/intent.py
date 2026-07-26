@@ -20,9 +20,9 @@ Guessing is the one thing the router will not do.
 from __future__ import annotations
 
 import math
-from itertools import pairwise
 from collections.abc import Sequence
 from dataclasses import dataclass
+from itertools import pairwise
 from typing import Protocol
 
 from .models import Candidate, RouteDecision, RouteTrace
@@ -31,7 +31,12 @@ from .registry import CapabilityGraph, normalize, tokenize
 #: Words carrying no routing signal. Kept deliberately small — an over-eager
 #: stoplist silently deletes evidence.
 STOPWORDS = frozenset(
-    ["a", "an", "and", "are", "as", "at", "be", "by", "can", "could", "do", "does", "for", "from", "get", "give", "had", "has", "have", "how", "i", "if", "in", "into", "is", "it", "its", "me", "my", "need", "of", "on", "or", "our", "please", "should", "show", "so", "tell", "that", "the", "their", "them", "then", "there", "these", "this", "to", "us", "was", "we", "were", "what", "when", "which", "who", "why", "will", "with", "would", "you", "your"]
+    """
+    a an and are as at be by can could do does for from get give had has have how
+    i if in into is it its me my need of on or our please should show so tell that
+    the their them then there these this to us was we were what when which who why
+    will with would you your
+    """.split()
 )
 
 #: Weight applied to tokens by where they came from. Trigger phrases are the

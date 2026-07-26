@@ -1,0 +1,77 @@
+# Feature Spec — created by scripts/openspec scaffold
+
+title: "registry file format"
+slug: "registry-file-format"
+type: feature
+status: review
+
+author: "Claude"
+created_at: "2026-07-26"
+updated_at: "2026-07-26"
+
+roles:
+  implementer: "@arananet"
+  reviewer: "@arananet"
+  qa: "@arananet"
+  product_owner: "@arananet"
+
+description: |
+  The capability graph is currently a Python module. That is fine for a seed
+  written by hand and wrong for a graph edited by a tool: a wizard that rewrites
+  Python source is a code generator, with all the fragility that implies.
+
+  This adds a YAML/JSON file as the graph's serialised form, loaded and saved
+  through the same `RegistryDocument` model the Python seed already uses, so
+  there is exactly one schema and file-authored graphs get the identical
+  validation. Round-tripping is lossless and stable: saving a graph, loading it
+  and saving it again produces byte-identical output, because a config file that
+  churns on every write is unreviewable in a diff.
+
+  Secrets stay out. A provider names the environment variable holding its client
+  secret; the value is never read at save time and never written to the file.
+
+acceptance_criteria:
+  - "Given a `RegistryDocument`, when it is saved to a `.yaml` path and loaded back, then the loaded document equals the original."
+  - "Given the same document, when it is saved twice, then the two files are byte-identical — no key reordering and no timestamp."
+  - "Given a saved graph, when the file is inspected, then optional fields left at their defaults are omitted, so the file shows what was actually configured."
+  - "Given a YAML file describing a graph, when it is loaded, then it goes through the same validation as the Python seed and a structural error raises `RegistryError` naming the file path."
+  - "Given a file path with a `.json` suffix, when it is saved or loaded, then JSON is used; `.yaml`/`.yml` use YAML, and any other suffix raises `RegistryError`."
+  - "Given the shipped Lumen Labs seed, when it is exported to YAML and reloaded, then the resulting graph has identical domains, providers, capabilities and lexicon."
+  - "Given a file containing a client secret *value* rather than an env var name, when it is loaded, then loading fails with `RegistryError` — the schema has no field to hold one, and the failure must be legible rather than a stray-key error."
+  - "Given a graph loaded from a file, when a capability is added and the graph re-saved, then only the lines describing that capability change."
+
+test_plan:
+  - "Unit test: `test_yaml_round_trip_is_lossless` — save/load/compare on a document exercising every shape and both provider kinds."
+  - "Unit test: `test_save_is_byte_stable` — saving the same document twice yields identical bytes."
+  - "Unit test: `test_defaults_are_omitted` — a capability with no aliases, verifier or depends_on produces a file without those keys."
+  - "Unit test: `test_invalid_file_raises_registry_error_with_path` — a dangling provider reference in a YAML file raises RegistryError mentioning the file name."
+  - "Unit test: `test_format_follows_suffix` — `.json` writes JSON, `.yaml` writes YAML, `.txt` raises RegistryError."
+  - "Unit test: `test_seed_exports_and_reloads_identically` — the seed graph survives an export/import cycle with identical lexicon and capability set."
+  - "Unit test: `test_secret_value_in_file_is_rejected` — a provider carrying `client_secret` raises RegistryError naming the offending field."
+  - "Unit test: `test_adding_a_capability_produces_a_minimal_diff` — the line-level diff after adding one capability touches only that capability's block."
+
+qa_notes: |
+  Check a saved file by eye once: it is meant to be hand-editable, and if the
+  output needs a tool to read then the format has failed at its main job.
+
+out_of_scope:
+  - "Schema migration or versioning of the file format."
+  - "Splitting a graph across multiple files, includes, or per-domain overlays."
+  - "Hot reload — the graph is still immutable once loaded."
+  - "Encrypting the file or integrating a secret manager."
+
+implementation_skill: null
+
+eval_plan:
+  scenarios: []
+  metrics: []
+
+technical_notes: |
+  `model_dump(exclude_defaults=True)` gives the omit-defaults behaviour for free
+  and is what makes the diffs small. YAML is written with `sort_keys=False` and
+  an explicit key order derived from the model so that field order matches the
+  schema rather than the alphabet — easier to read, and stable across saves.
+
+linked_issues: []
+
+linked_prs: []

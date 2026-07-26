@@ -1,0 +1,104 @@
+# Feature Spec — created by scripts/openspec scaffold
+
+title: "graph configuration wizard"
+slug: "graph-configuration-wizard"
+type: feature
+status: review
+
+author: "Claude"
+created_at: "2026-07-26"
+updated_at: "2026-07-26"
+
+roles:
+  implementer: "@arananet"
+  reviewer: "@arananet"
+  qa: "@arananet"
+  product_owner: "@arananet"
+
+description: |
+  Authoring a capability graph by hand means holding several invariants in your
+  head at once: trigger phrases must be unique, a diamond needs a merge
+  provider, a router needs a terminal `always` branch, and — the one nobody
+  remembers — a new capability must not be lexically ambiguous with an existing
+  one. The registry catches the structural mistakes at load time. The routing
+  mistakes it cannot catch at all.
+
+  The wizard is an interactive editor for the graph that runs lint *while you
+  build*, so both classes of problem surface at the moment you introduce them
+  rather than in production. Adding an external agent goes through discovery:
+  point it at a host, review what the card claims about itself, and accept or
+  reject — with the card's declared skill examples offered as trigger phrases
+  and any that collide already filtered out.
+
+  It is a thin layer over existing pieces, and deliberately so: the wizard owns
+  no validation logic of its own. It calls `load_registry` for structure,
+  `lint_graph` for routability and `discover_agent` for external agents, so the
+  graph a wizard produces and a graph written by hand are checked identically.
+
+  Every operation is available non-interactively, because a wizard that can only
+  be driven by a human is a wizard that cannot be tested or scripted.
+
+acceptance_criteria:
+  - "Given a wizard session, when a domain, a skill provider and a capability are added in turn, then the resulting document loads as a valid CapabilityGraph."
+  - "Given a capability being added whose trigger phrase is already claimed, when it is submitted, then the wizard rejects it naming the owning capability, and the graph is left unchanged."
+  - "Given a capability being added that is lexically ambiguous with an existing one, when it is submitted, then the wizard surfaces the lint warning and requires explicit confirmation before accepting it."
+  - "Given a `diamond` capability being added with fewer than two providers or no merge provider, when it is submitted, then it is rejected with the registry's own message."
+  - "Given a discovery URL, when an agent is added through the wizard, then the card is fetched, its warnings are displayed, and the provider is added only after the operator accepts."
+  - "Given a discovered card whose host does not match its declared `url`, when it is offered, then the mismatch warning is shown and acceptance requires explicit confirmation."
+  - "Given any wizard mutation, when it completes, then the in-memory document is re-validated and re-linted, and a mutation that would produce an invalid graph is rolled back rather than saved."
+  - "Given a session with unsaved changes, when `save` is invoked, then the graph is written through the registry file format and the file reloads to an equivalent graph."
+  - "Given a session, when `lint` is invoked, then the current findings are shown grouped by severity."
+  - "Given the wizard driven non-interactively from a script of commands, when it runs, then it performs the same operations and returns the same document as the interactive path."
+  - "Given an unknown command or malformed argument, when it is entered, then the wizard reports it and continues rather than exiting."
+
+test_plan:
+  - "Unit test: `test_build_a_graph_from_scratch` — scripted session adds domain, provider and capability; result loads as a valid graph."
+  - "Unit test: `test_duplicate_trigger_is_rejected` — adding a capability with a claimed phrase fails, names the owner, and leaves the capability count unchanged."
+  - "Unit test: `test_ambiguous_capability_requires_confirmation` — an ambiguous capability is refused without confirmation and accepted with it."
+  - "Unit test: `test_malformed_shape_is_rejected` — a diamond with one provider, and one with no merge provider, are both refused with the registry's message."
+  - "Unit test: `test_add_agent_via_discovery` — a scripted session against a mock host adds the discovered provider and its suggested triggers."
+  - "Unit test: `test_untrusted_card_requires_confirmation` — a host/url mismatch is refused without confirmation and accepted with it."
+  - "Unit test: `test_failed_mutation_rolls_back` — an invalid mutation leaves the document byte-identical to before the attempt."
+  - "Unit test: `test_save_and_reload` — a saved session reloads to an equivalent graph."
+  - "Unit test: `test_lint_command_reports_findings` — a session containing a known-ambiguous pair reports it under `lint`."
+  - "Unit test: `test_unknown_command_does_not_exit` — a bad command prints an error and the session continues."
+  - "Integration test: `test_wizard_output_is_routable_end_to_end` — a graph built entirely through the wizard is loaded by an Orchestrator, and a request routes to the capability the wizard created and executes."
+
+qa_notes: |
+  Drive the interactive path by hand once. The scripted tests prove the
+  operations work; they cannot tell you whether the prompts make sense to
+  someone who has not read the schema, and that is the wizard's entire reason
+  for existing.
+
+  Note the deliberate asymmetry: a structural error is refused outright, while
+  an ambiguity warning can be overridden with confirmation. Ambiguity is
+  sometimes genuinely intended — two capabilities really can be close, with the
+  LLM tie-breaker there to separate them — so the wizard's job is to make sure
+  the author knows, not to forbid it.
+
+out_of_scope:
+  - "A web or graphical interface. This is a terminal wizard over the CLI."
+  - "Editing or deleting existing nodes — the wizard adds; removal is a file edit."
+  - "Authoring skill *implementations*; the wizard registers a handler name and the code must already exist."
+  - "Managing secrets. The wizard records the env var name, never a value."
+  - "Multi-user or concurrent editing of the same registry file."
+
+implementation_skill: null
+
+eval_plan:
+  scenarios: []
+  metrics: []
+
+technical_notes: |
+  The session is a plain object holding a `RegistryDocument` with `add_*`
+  methods that validate-then-commit; the interactive loop is a thin shell over
+  it that only handles prompting and formatting. That split is what makes the
+  non-interactive path free rather than a parallel implementation, and it is why
+  the tests drive the session object directly.
+
+  Prompting uses `input()` through an injected callable so scripted sessions
+  feed a list of answers.
+
+linked_issues: []
+
+linked_prs: []

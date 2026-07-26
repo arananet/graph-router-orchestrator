@@ -30,9 +30,13 @@ git clone https://github.com/arananet/graph-router-orchestrator.git
 cd graph-router-orchestrator
 python -m venv .venv && .venv/bin/pip install -e ".[dev]"
 
-.venv/bin/pytest                                    # 150 tests, fully offline
+.venv/bin/pytest                                    # 239 tests, fully offline
 .venv/bin/python -m graph_router.cli --list         # show the capability graph
+.venv/bin/python -m graph_router.cli --lint         # check the graph routes cleanly
 .venv/bin/python -m graph_router.cli "qualify this lead from acme"
+
+# build or extend a graph interactively, importing agents by discovery
+.venv/bin/python -m graph_router.cli --wizard --registry my-graph.yaml
 ```
 
 No credentials and no network access are required: the demo runs against an
@@ -200,6 +204,95 @@ ledger and the same degradation rules as a two-line skill.
 
 ---
 
+## Configuring the graph
+
+The graph is data, so it lives in a YAML file you can read, diff and edit —
+`--registry my-graph.yaml` on any command. Saving is byte-stable and omits
+defaults, so adding one capability produces a one-block diff.
+
+### Agent discovery
+
+External agents are imported from their published card rather than typed in by
+hand. `/.well-known/agent.json` is tried first, then `/.well-known/agent-card.json`:
+
+```console
+$ python -m graph_router.cli --discover https://agents.zephyr.example
+Zephyr Invoicing (a2a.zephyr_invoicing) at https://agents.zephyr.example/a2a — 1 skill(s), scopes ['invoices:read']
+trusted     True
+
+suggested triggers:
+  • look up an invoice
+  • find invoice 2031
+
+Nothing was added — use --wizard to register this agent.
+```
+
+**Discovery never writes to the registry.** Registering a provider grants a third
+party a scoped OAuth token and a place in the routing graph, and neither should
+follow from an HTTP GET — so discovery returns a *proposal* and a human decides.
+Three things a card cannot do on its own:
+
+| A card that… | …is handled by |
+|---|---|
+| declares a `url` on a different host than served it | flagged `trusted: False` naming both hosts — a card cannot redirect your traffic silently |
+| requests scopes outside your approved set | those scopes are dropped and reported; a card is a request, never an entitlement |
+| returns an unbounded body | refused above a byte limit, measured on the body received rather than the `Content-Length` the same party supplied |
+
+The orchestrator publishes its own card too — capabilities become skills and
+trigger phrases become the examples, so another router can discover and route
+to it on the same terms:
+
+```bash
+python -m graph_router.cli --card https://router.internal/a2a
+```
+
+### The wizard
+
+`--wizard` is an interactive editor that validates *and lints* on every change,
+so structural mistakes and routing mistakes both surface as you make them:
+
+```console
+> discover https://agents.zephyr.example
+  Zephyr Invoicing (a2a.zephyr_invoicing) — 1 skill(s), scopes ['invoices:read']
+  suggested triggers: look up an invoice, invoice lookup
+add this agent? [y/N] y
+✓ added A2A provider 'a2a.zephyr_invoicing'
+> capability
+capability id: invoice_lookup
+shape ('chain', 'diamond', 'router', 'cycle'): diamond
+triggers (comma separated): look up an invoice, invoice lookup
+✓ added capability 'invoice_lookup'
+> save graph.yaml
+```
+
+Note the deliberate asymmetry: a **structural error is refused outright**, while a
+**routing warning can be overridden with confirmation**. Two capabilities really can
+be close — that is what the LLM tie-breaker is for — so the wizard's job is to
+make sure you know, not to forbid it.
+
+### Lint
+
+The registry rejects graphs that are structurally broken. It says nothing about
+graphs that are structurally fine and route badly, which is the failure mode
+that actually bites. `--lint` closes that gap and exits non-zero on errors, so
+CI can gate on it:
+
+| code | severity | what it catches |
+|---|---|---|
+| `trigger_routes_elsewhere` | error | a capability's own trigger resolves to a *different* capability |
+| `trigger_unroutable` | error | a trigger that resolves to nothing at all |
+| `thin_trigger_surface` | warn | one trigger, no aliases — the first capabilities to stop resolving as the graph grows |
+| `orphan_provider` | warn | a provider no capability references |
+| `duplicate_branch_provider` | warn | a diamond that fans out narrower than it looks |
+| `unreachable_branch` | warn | a router branch after an `always` branch |
+| `cycle_budget_too_small` | warn | a budget that cannot fund two iterations, so the loop can only halt on budget |
+
+Every check is decidable from the graph alone, and lint never makes an LLM call
+— checks that would need to know what a provider *returns* at runtime are
+deliberately absent, because a lint rule that guesses is worse than no rule.
+
+---
+
 ## Does it scale?
 
 Partly, and the limits are measured rather than asserted. Run
@@ -234,7 +327,7 @@ what to change at each tier and the concrete trigger to revisit, is in
 ## Testing
 
 ```bash
-pytest                               # 150 tests, no network, no credentials
+pytest                               # 239 tests, no network, no credentials
 pytest tests/test_shapes.py          # concurrency, degradation, loop termination
 pytest tests/test_intent_corpus.py   # labelled routing corpus
 ```
