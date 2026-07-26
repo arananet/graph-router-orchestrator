@@ -1,0 +1,102 @@
+# Feature Spec — created by scripts/openspec scaffold
+
+title: "a2a agent card discovery"
+slug: "a2a-agent-card-discovery"
+type: feature
+status: review
+
+author: "Claude"
+created_at: "2026-07-26"
+updated_at: "2026-07-26"
+
+roles:
+  implementer: "@arananet"
+  reviewer: "@arananet"
+  qa: "@arananet"
+  product_owner: "@arananet"
+
+description: |
+  A2A agents publish an Agent Card at a well-known URL describing who they are,
+  what skills they offer and how to authenticate. Discovery fetches that card
+  and turns it into a *proposal*: a candidate `A2AProvider` plus suggested
+  trigger phrases drawn from the card's declared skill examples.
+
+  The word "proposal" carries the security model. An agent card is data fetched
+  from a third party, and registering a provider grants that party a scoped
+  OAuth token and a place in the routing graph. Neither may follow automatically
+  from an HTTP GET. So discovery never mutates the registry: it returns a typed
+  result carrying warnings, and something with a human behind it decides.
+
+  Three specific things a hostile or careless card must not be able to do:
+  redirect traffic elsewhere by declaring a `url` on a different host than the
+  one serving the card; escalate privilege by declaring scopes the operator
+  never agreed to; or exhaust the client with an unbounded response body.
+
+  The orchestrator is also itself an A2A agent, so the same module builds its
+  own card from the capability graph — the capabilities become skills, and the
+  trigger phrases become the examples that let *another* router discover us.
+
+acceptance_criteria:
+  - "Given a host serving a card at `/.well-known/agent.json`, when discovery runs against that host, then the card is fetched, parsed into an AgentCard and returned."
+  - "Given a host that serves the card only at `/.well-known/agent-card.json`, when discovery runs, then that path is tried after the primary path and the card is still found."
+  - "Given a host serving neither path, when discovery runs, then a DiscoveryError naming both attempted URLs is raised."
+  - "Given a card whose JSON is malformed or missing a required field, when it is parsed, then a DiscoveryError is raised identifying the problem, and no provider proposal is produced."
+  - "Given a valid card, when it is mapped to a provider proposal, then the proposed A2AProvider takes its endpoint from the card's `url`, its required scopes from the card's OAuth 2.0 security scheme, and its id from a caller-supplied prefix plus the card name slug."
+  - "Given a card whose `url` host differs from the host the card was fetched from, when it is mapped, then the proposal carries a warning naming both hosts and `trusted` is False."
+  - "Given a card declaring scopes, when the caller supplies a set of approved scopes, then any scope not in that set is reported as a warning and excluded from the proposed provider."
+  - "Given a card declaring no OAuth 2.0 security scheme, when it is mapped, then the proposal carries a warning that the agent is unauthenticated and `trusted` is False."
+  - "Given a response body larger than the configured size limit, when discovery fetches it, then the fetch is aborted with a DiscoveryError rather than buffered."
+  - "Given a card with skills carrying `examples`, when trigger phrases are suggested, then each example becomes a candidate trigger, normalised, with any phrase already claimed in the target graph excluded and reported."
+  - "Given discovery of any card, when it completes, then the capability graph is unchanged — discovery has no write path."
+  - "Given a loaded capability graph, when an agent card is built for it, then the card declares one skill per capability with its id, title, description and trigger phrases as examples, and validates against the same AgentCard model used to parse remote cards."
+
+test_plan:
+  - "Unit test: `test_discovers_card_at_primary_well_known_path` — a mock host serving `/.well-known/agent.json` returns a parsed AgentCard."
+  - "Unit test: `test_falls_back_to_agent_card_path` — a host 404ing the primary path but serving `/.well-known/agent-card.json` is still discovered, and both requests are recorded in order."
+  - "Unit test: `test_missing_card_raises_with_both_urls` — a host serving neither path raises DiscoveryError mentioning both attempted URLs."
+  - "Unit test: `test_malformed_card_rejected` — invalid JSON, and valid JSON missing `url`, each raise DiscoveryError and yield no proposal."
+  - "Unit test: `test_proposal_maps_card_to_provider` — endpoint, scopes and id are taken from the card as specified; the result is an A2AProvider that the registry accepts."
+  - "Unit test: `test_host_mismatch_is_flagged_untrusted` — a card served by host A declaring `url` on host B produces `trusted is False` and a warning naming both hosts."
+  - "Unit test: `test_unapproved_scopes_are_stripped_and_reported` — a card requesting `admin:write` when only `read` scopes are approved yields a provider without it and a warning naming it."
+  - "Unit test: `test_card_without_oauth_is_flagged_untrusted` — a card with no OAuth 2.0 scheme produces `trusted is False` and an explanatory warning."
+  - "Unit test: `test_oversized_card_is_refused` — a response exceeding the byte limit raises DiscoveryError and is not parsed."
+  - "Unit test: `test_suggested_triggers_exclude_phrases_already_claimed` — an example matching an existing capability's trigger is excluded and named in the report."
+  - "Unit test: `test_discovery_never_mutates_the_graph` — the graph's capabilities, providers and lexicon are identical before and after discovery."
+  - "Unit test: `test_build_agent_card_round_trips` — a card built from the seed graph parses back through the AgentCard model and has one skill per capability."
+  - "Integration test: `test_discovered_provider_can_be_dispatched_to` — a discovered proposal is added to a registry, and the orchestrator successfully calls that agent with an OAuth token."
+
+qa_notes: |
+  Worth reviewing by hand: the trust rules. `trusted` is advisory metadata for a
+  human or a wizard, not an enforcement boundary — nothing in the transport
+  consults it. If that ever changes, the change needs its own review, because
+  making a fetched document load-bearing for authorization is a much bigger
+  decision than it looks.
+
+  The size limit is checked against the streamed body, not `Content-Length`,
+  because a hostile server can lie about the latter.
+
+out_of_scope:
+  - "Serving the orchestrator's own card over HTTP — `build_agent_card` returns the document; publishing it is the front door's job."
+  - "Signed or attested agent cards (JWS-signed cards). Cards are unauthenticated documents here, which is exactly why the result is a proposal."
+  - "Automatic re-discovery or drift detection when a remote card changes."
+  - "Non-OAuth security schemes (API key, mTLS, HTTP basic) — recognised well enough to warn, not to configure."
+  - "A2A transports other than JSON-RPC over HTTP."
+
+implementation_skill: null
+
+eval_plan:
+  scenarios: []
+  metrics: []
+
+technical_notes: |
+  The AgentCard model follows the A2A card shape — `name`, `description`, `url`,
+  `version`, `capabilities`, `securitySchemes`, `skills[]` — with unknown fields
+  permitted, since the spec is still moving and a card from a newer agent must
+  not fail to parse over a field we do not use. That is the one place in this
+  codebase where extra fields are allowed rather than forbidden, and the reason
+  is deliberate: strictness protects us from *our own* misconfiguration, but
+  here the document is someone else's and forward compatibility matters more.
+
+linked_issues: []
+
+linked_prs: []

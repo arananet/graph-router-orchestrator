@@ -53,6 +53,11 @@ class CapabilityGraph:
     # ── Accessors ──────────────────────────────────────────────────────────
 
     @property
+    def document(self) -> RegistryDocument:
+        """The validated source document, for serialisation back to a file."""
+        return self._document
+
+    @property
     def domains(self) -> dict[str, Domain]:
         return dict(self._domains)
 

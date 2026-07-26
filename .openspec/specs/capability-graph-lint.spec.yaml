@@ -1,0 +1,101 @@
+# Feature Spec — created by scripts/openspec scaffold
+
+title: "capability graph lint"
+slug: "capability-graph-lint"
+type: feature
+status: review
+
+author: "Claude"
+created_at: "2026-07-26"
+updated_at: "2026-07-26"
+
+roles:
+  implementer: "@arananet"
+  reviewer: "@arananet"
+  qa: "@arananet"
+  product_owner: "@arananet"
+
+description: |
+  The registry rejects graphs that are structurally broken. It says nothing
+  about graphs that are structurally fine and route badly — and that is the
+  failure mode that actually bites, because it is invisible until a user's
+  request lands on the wrong capability or, more often, on none at all.
+
+  The measured behaviour this exists to catch is documented in
+  `docs/adr/0001-graph-shapes-and-scalability.md`: routing accuracy falls from
+  100% to 22.7% between 20 and 500 capabilities, entirely through vocabulary
+  collision. Every one of those collisions is visible in the graph *before* a
+  request arrives. Lint finds them.
+
+  It checks two families of problem. **Routability**: does every capability have
+  triggers that actually resolve to it, are any two capabilities too close to
+  separate, and is any capability's lexical surface so thin it will stop
+  resolving as the graph grows? **Hygiene**: orphaned providers, duplicated
+  branch providers, router branches that can never fire, and cycle budgets that
+  cannot fund a second iteration.
+
+  Every check is decidable from the graph alone. Deliberately absent are checks
+  that would need to know what a provider *returns* at runtime — whether a cycle
+  can actually converge, for instance — because a lint rule that guesses is
+  worse than no rule.
+
+  Findings carry a severity so this can gate CI on `error` while leaving `warn`
+  as advice, and the whole thing is a pure function of the graph — no network,
+  no LLM, no request corpus required.
+
+acceptance_criteria:
+  - "Given a graph where a capability's own trigger phrase does not route back to that capability, when linted, then an `error` finding names the capability, the phrase and where it routed instead."
+  - "Given two capabilities whose top scores for one another's triggers fall within the router's ambiguity margin, when linted, then a `warn` finding names both and the margin observed."
+  - "Given a provider declared in the registry but referenced by no capability, when linted, then a `warn` finding names it as orphaned."
+  - "Given a `diamond` capability listing the same provider more than once, when linted, then a `warn` finding notes the branch count is lower than it appears."
+  - "Given a `cycle` capability whose `cost_budget` cannot fund two iterations at its providers' unit costs, when linted, then a `warn` finding reports that the loop can only ever halt on budget."
+  - "Given a `router` capability with a branch declared after an `always` branch, when linted, then a `warn` finding names the branches that can never fire."
+  - "Given a capability with a single trigger phrase and no aliases, when linted, then a `warn` finding notes the thin lexical surface, since such capabilities are the first to become unroutable as the graph grows."
+  - "Given a graph with no problems, when linted, then the report is empty and `ok` is True."
+  - "Given any lint run, when findings are produced, then each carries a severity of `error` or `warn`, a stable machine-readable `code`, and a human-readable message."
+  - "Given a report containing at least one `error`, when `ok` is checked, then it is False; a report of only `warn` findings leaves `ok` True."
+  - "Given the shipped Lumen Labs seed, when linted, then there are zero `error` findings."
+  - "Given lint run twice on the same graph, when the reports are compared, then the findings are identical and in the same order."
+
+test_plan:
+  - "Unit test: `test_trigger_that_does_not_route_home_is_an_error` — a capability whose trigger is swallowed by a longer phrase on another capability produces an `error` naming both."
+  - "Unit test: `test_near_duplicate_capabilities_warn` — two capabilities with near-identical vocabulary produce an ambiguity `warn` naming both."
+  - "Unit test: `test_orphan_provider_warns` — a provider referenced by nothing is reported."
+  - "Unit test: `test_duplicate_branch_provider_warns` — a diamond naming one provider twice is flagged."
+  - "Unit test: `test_cycle_budget_too_small_warns` — a cycle whose budget funds only one iteration is flagged as budget-bound."
+  - "Unit test: `test_branch_after_always_is_unreachable` — a router branch following an `always` branch is named as dead."
+  - "Unit test: `test_thin_trigger_surface_warns` — a capability with one trigger and no aliases is flagged."
+  - "Unit test: `test_clean_graph_produces_empty_report` — a small well-formed graph lints clean with `ok` True."
+  - "Unit test: `test_findings_carry_severity_and_code` — every finding has a severity in {error, warn} and a non-empty code."
+  - "Unit test: `test_ok_is_false_only_for_errors` — a warn-only report is `ok`; adding an error makes it not `ok`."
+  - "Unit test: `test_seed_graph_has_no_lint_errors` — the shipped seed passes at `error` severity."
+  - "Unit test: `test_lint_is_deterministic` — two runs produce identical finding sequences."
+  - "Integration test: `test_lint_cli_exit_codes` — `graph-router lint` exits 0 on the seed, and non-zero on a graph with an error finding."
+
+qa_notes: |
+  The ambiguity check necessarily uses the router's own thresholds. That coupling
+  is deliberate — lint should warn about exactly what the router will find
+  ambiguous, not about some second opinion — but it means changing a threshold
+  changes lint output, and that is the intended behaviour rather than a bug.
+
+out_of_scope:
+  - "Auto-fixing findings, or suggesting replacement trigger phrases."
+  - "Corpus-based evaluation — lint reasons about the graph alone; the labelled corpus in `tests/corpus.py` remains the behavioural check."
+  - "Performance linting (fan-out width, cost estimation)."
+  - "Linting provider implementations, only their registration."
+
+implementation_skill: null
+
+eval_plan:
+  scenarios: []
+  metrics: []
+
+technical_notes: |
+  Ambiguity detection reuses `IntentRouter` with the graph under test rather
+  than reimplementing scoring, so lint cannot drift from routing behaviour.
+  Cost is O(capabilities × triggers) router calls, which is fine at authoring
+  time and is not on any request path.
+
+linked_issues: []
+
+linked_prs: []
